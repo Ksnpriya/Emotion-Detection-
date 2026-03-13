@@ -1,0 +1,112 @@
+# ===========================================
+# app.py – Multi-Language Emotion Detection
+# ===========================================
+
+import streamlit as st
+import joblib
+from deep_translator import GoogleTranslator
+import re
+import nltk
+from nltk.corpus import stopwords
+from nltk.stem import WordNetLemmatizer
+import numpy as np
+
+# ===========================================
+# STEP 1: Download NLTK resources
+# ===========================================
+nltk.download('stopwords')
+nltk.download('wordnet')
+
+# ===========================================
+# STEP 2: Load Model & Vectorizer
+# ===========================================
+svm_model = joblib.load("emotion_model.pkl")
+tfidf_vectorizer = joblib.load("tfidf_vectorizer.pkl")
+
+stop_words = set(stopwords.words("english"))
+lemm = WordNetLemmatizer()
+
+# Emotion labels mapping
+emotion_map = {
+    "Angry": "Angry 😠",
+    "Fear": "Fear 😨",
+    "Happy": "Happy 😊",
+    "Neutral": "Neutral 😐",
+    "Sad": "Sad 😢"
+}
+
+# ===========================================
+# STEP 3: Text Cleaning Function
+# ===========================================
+def clean_text(text):
+    if not isinstance(text, str):
+        return ""
+    text = text.lower()
+    text = re.sub(r"http\S+|www\S+|https\S+", "", text)
+    text = re.sub(r"[^a-zA-Z\s]", "", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    text = " ".join([lemm.lemmatize(w) for w in text.split() if w not in stop_words])
+    return text
+
+# ===========================================
+# STEP 4: Prediction Function
+# ===========================================
+def multilingual_emotion_predict(text):
+    # Translate to English (auto-detect language)
+    try:
+        translated = GoogleTranslator(source='auto', target='en').translate(text)
+    except:
+        translated = text
+
+    # Clean & vectorize
+    cleaned = clean_text(translated)
+    vec = tfidf_vectorizer.transform([cleaned])
+    pred_label = svm_model.predict(vec)[0]
+
+    # Confidence score
+    if hasattr(svm_model, "decision_function"):
+        score = svm_model.decision_function(vec)
+        confidence = 1 / (1 + np.exp(-score[0][list(svm_model.classes_).index(pred_label)]))
+    else:
+        confidence = 1.0
+
+    confidence = round(float(confidence) * 100, 2)
+
+    # Translate emotion back to original language
+    try:
+        emotion_native = GoogleTranslator(source='en', target='auto').translate(emotion_map[pred_label])
+    except:
+        emotion_native = emotion_map[pred_label]
+
+    return {
+        "original_text": text,
+        "translated_text": translated,
+        "emotion": emotion_map[pred_label],
+        "emotion_native": emotion_native,
+        "confidence": confidence
+    }
+
+# ===========================================
+# STEP 5: Streamlit UI
+# ===========================================
+st.set_page_config(page_title="🌍 Multi-Language Emotion Detection", page_icon="🌍")
+st.title("🌍 Multi-Language Emotion Detection")
+st.write("Detect emotions from **any language** (Tamil, Hindi, Spanish, English…)")
+
+user_text = st.text_area("Enter text here:")
+
+if st.button("🌐 Detect Emotion"):
+    if user_text.strip() == "":
+        st.warning("Please enter some text to analyze.")
+    else:
+        result = multilingual_emotion_predict(user_text)
+
+        st.subheader("📊 Analysis Result")
+        col1, col2 = st.columns(2)
+        col1.metric("Emotion", result["emotion"])
+        col2.metric("Confidence", f"{result['confidence']}%")
+
+        st.write("📝 Translated Text (English):")
+        st.write(result["translated_text"])
+        st.write("🗣 Emotion in Original Language:")
+        st.write(result["emotion_native"])
